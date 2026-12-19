@@ -1,0 +1,25 @@
+# Ejemplo de configuración. Los flags de CLI tienen prioridad sobre este archivo.
+#   my-kvm --config config.toml
+
+# "server" o "client"
+mode = "server"
+
+# Servidor: dirección de escucha
+bind = "0.0.0.0:24800"
+
+# Servidor: borde donde está el cliente (left | right | top | bottom)
+edge = "right"
+
+# Cliente (en su propio equipo, con mode = "client"):
+# connect = "192.168.1.10:24800"
+# edge = "left"               # borde de retorno del cliente (opuesto al del servidor)
+# fingerprint = "AB:CD:..."   # huella SHA-256 que muestra el servidor al arrancar
+
+# TLS (activado por defecto)
+# Servidor: huella estable si indicas certificado y clave (se generan si no existen).
+# cert = "my-kvm.crt"
+# key = "my-kvm.key"
+# Cliente: confía solo en esta huella (preferido) o, para pruebas, usa insecure = true.
+# insecure = false
+# Depuración local sin cifrado (debe coincidir en ambos lados):
+# no_tls = false
