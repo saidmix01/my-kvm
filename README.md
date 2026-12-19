@@ -67,9 +67,9 @@ y vuelve a añadir my-kvm en esa lista.
 ### Linux (Debian / Ubuntu)
 
 ```bash
-sudo apt install build-essential pkg-config \
+sudo apt install build-essential pkg-config cmake \
     libxkbcommon-dev libwayland-dev libx11-dev libxcursor-dev \
-    libxrandr-dev libxi-dev libgl1-mesa-dev
+    libxrandr-dev libxi-dev libgl1-mesa-dev libasound2-dev
 cargo build --release
 ```
 
@@ -148,9 +148,12 @@ mismas huellas emparejadas.
   equipo** (Ajustes, o `--audio send|receive`). Un equipo envía y el otro recibe; el sentido lo
   decide cada uno, así que puede ser del servidor al cliente o al revés.
 - Se captura lo que suena en el sistema. En **Windows** no hace falta nada más (captura por WASAPI
-  en loopback). En **macOS** macOS no permite capturar la salida sin un driver: instala uno como
+  en loopback). En **Linux** se usa el *monitor* de la salida predeterminada de PulseAudio o
+  PipeWire. En **macOS** macOS no permite capturar la salida sin un driver: instala uno como
   [BlackHole](https://existential.audio/blackhole/), crea una salida múltiple que lo incluya y usa
   `--audio-device "BlackHole 2ch"` en el equipo que envía.
+- Si en Linux no se encuentra el monitor, o el nombre indicado con `--audio-device` no existe, el
+  error lista los dispositivos de entrada disponibles para elegir uno.
 - El audio viaja en Opus a 128 kbit/s, estéreo a 48 kHz, con un búfer de 60 ms en recepción para
   absorber la variación de la red y ocultación de pérdidas. A esto se suma la latencia de la red y
   la del dispositivo de audio.
@@ -188,7 +191,7 @@ interfaz.
 | `--clipboard-only` | Solo portapapeles. |
 | `--audio off\|send\|receive` | Compartir audio: enviar lo que suena aquí, o reproducir lo que llega. |
 | `--audio-port PUERTO` | Puerto TCP del canal de audio (por defecto 24802). |
-| `--audio-device NOMBRE` | Dispositivo de entrada a capturar en macOS (p. ej. BlackHole). |
+| `--audio-device NOMBRE` | Dispositivo de entrada a capturar en macOS o Linux (p. ej. BlackHole o un monitor de PulseAudio). |
 | `--config ARCHIVO` | TOML base (ver `config.example.toml`). |
 | `--gui`, `--version` | Interfaz gráfica; versión. |
 
@@ -199,7 +202,7 @@ interfaz.
 - En macOS el signo del desplazamiento (scroll) no está verificado.
 - Los envíos de archivos grandes comparten canal con el ratón y el teclado y pueden retrasarlos.
 - Solo hay un cliente a la vez.
-- Linux no tiene captura ni inyección de entrada, ni audio compartido.
+- Linux no tiene captura ni inyección de ratón y teclado; el audio compartido sí funciona.
 - El audio usa TCP: en redes con mucha pérdida puede haber cortes breves. Un canal UDP con
   Opus sería el siguiente paso para redes inestables.
 - El reloj del receptor y el del dispositivo de salida no están sincronizados: con horas de

@@ -66,9 +66,9 @@ again: remove my-kvm from that list and add it back.
 ### Linux (Debian / Ubuntu)
 
 ```bash
-sudo apt install build-essential pkg-config \
+sudo apt install build-essential pkg-config cmake \
     libxkbcommon-dev libwayland-dev libx11-dev libxcursor-dev \
-    libxrandr-dev libxi-dev libgl1-mesa-dev
+    libxrandr-dev libxi-dev libgl1-mesa-dev libasound2-dev
 cargo build --release
 ```
 
@@ -147,7 +147,8 @@ fingerprints.
   machine** (Settings, or `--audio send|receive`). One sends and the other receives; each side
   chooses its own role, so audio can flow from server to client or the other way round.
 - It captures whatever the system plays. On **Windows** nothing else is needed (WASAPI loopback). On
-  **macOS** the system cannot capture its own output without a driver: install one such as
+  **Linux** it uses the *monitor* of the default output of PulseAudio or PipeWire. On **macOS** the
+  system cannot capture its own output without a driver: install one such as
   [BlackHole](https://existential.audio/blackhole/), create a multi-output device that includes it,
   and use `--audio-device "BlackHole 2ch"` on the sending computer.
 - Audio is encoded with Opus at 128 kbit/s, stereo, 48 kHz, with a 60 ms receive buffer to absorb
@@ -185,7 +186,7 @@ show the approval and does not announce the server): use the GUI to pair with a 
 | `--clipboard-only` | Clipboard only. |
 | `--audio off\|send\|receive` | Share audio: send what this machine plays, or play what arrives. |
 | `--audio-port PORT` | TCP port of the audio channel (default 24802). |
-| `--audio-device NAME` | Input device to capture on macOS (e.g. BlackHole). |
+| `--audio-device NAME` | Input device to capture on macOS or Linux (e.g. BlackHole or a PulseAudio monitor). |
 | `--config FILE` | Base TOML (see `config.example.toml`). |
 | `--gui`, `--version` | Graphical interface; version. |
 
@@ -196,7 +197,7 @@ show the approval and does not announce the server): use the GUI to pair with a 
 - On macOS the scroll direction sign is not verified.
 - Large file transfers share a channel with mouse and keyboard and can delay them.
 - Only one client at a time.
-- Linux has no input capture or injection, and no shared audio.
+- Linux has no mouse or keyboard capture or injection; shared audio does work.
 - Audio runs over TCP: on very lossy networks it can stutter briefly. A UDP channel with Opus would be
   the next step for unstable networks.
 - The receiver's clock and the output device's clock are not synchronised: over long playback there

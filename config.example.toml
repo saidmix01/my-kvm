@@ -18,7 +18,7 @@ edge = "right"
 # Compartir audio (canal propio, TCP 24802). Un equipo "send" y el otro "receive".
 # audio = "off"              # off | send | receive
 # audio_port = 24802
-# audio_device = "BlackHole 2ch"   # solo macOS: dispositivo de entrada a capturar
+# audio_device = "BlackHole 2ch"   # macOS y Linux: dispositivo de entrada a capturar
 
 # TLS (activado por defecto)
 # Servidor: huella estable si indicas certificado y clave (se generan si no existen).

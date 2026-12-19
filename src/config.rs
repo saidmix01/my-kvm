@@ -115,7 +115,7 @@ pub struct Cli {
     #[arg(long)]
     pub audio_port: Option<u16>,
 
-    /// Dispositivo de entrada a capturar para `--audio send` (solo macOS, p. ej. «BlackHole 2ch»)
+    /// Dispositivo de entrada a capturar para `--audio send` (macOS y Linux, p. ej. «BlackHole 2ch»)
     #[arg(long)]
     pub audio_device: Option<String>,
 }

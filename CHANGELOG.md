@@ -11,6 +11,7 @@ Formato: [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/) · Versiona
   ocultación de pérdidas, y latido para detectar cortes.
   - Windows: captura de la salida predeterminada por WASAPI en loopback.
   - macOS: captura de un dispositivo de entrada (p. ej. BlackHole), elegido con `--audio-device`.
+  - Linux: captura del monitor de PulseAudio o PipeWire, y reproducción por ALSA.
   - Opciones: `--audio`, `--audio-port`, `--audio-device`; ajuste «Compartir audio» en la interfaz.
 
 ## [1.0.0] - 2026-12-19

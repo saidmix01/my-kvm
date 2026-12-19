@@ -49,3 +49,7 @@ core-foundation-sys = "0.8"
 cpal = "0.15"
 tray-icon = "0.28.0"
 
+# En Linux, cpal usa ALSA (requiere libasound2-dev para compilar).
+[target.'cfg(target_os = "linux")'.dependencies]
+cpal = "0.15"
+

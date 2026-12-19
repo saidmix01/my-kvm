@@ -10,7 +10,9 @@
 //! - **Reproducción**: la salida predeterminada, vía `cpal` (WASAPI en Windows, CoreAudio en
 //!   macOS).
 //!
-//! En Linux no hay implementación, igual que la captura de entrada del resto del programa.
+//! - Linux: `cpal` sobre ALSA. Con PulseAudio o PipeWire, la captura usa el *monitor* de la
+//!   salida predeterminada (el canal que muestra lo que suena), que esos servidores exponen como
+//!   un dispositivo de entrada.
 
 use std::sync::mpsc::Sender;
 
@@ -175,7 +177,7 @@ mod imp {
     }
 }
 
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "macos", target_os = "linux"))]
 mod imp {
     use std::sync::mpsc;
 
@@ -200,7 +202,7 @@ mod imp {
     }
 }
 
-#[cfg(not(any(windows, target_os = "macos")))]
+#[cfg(not(any(windows, target_os = "macos", target_os = "linux")))]
 mod imp {
     use super::{Capture, Playback};
     use crate::audio::AudioError;
@@ -214,8 +216,8 @@ mod imp {
     }
 }
 
-/// Reproducción y captura de entrada con `cpal` (Windows y macOS).
-#[cfg(any(windows, target_os = "macos"))]
+/// Reproducción y captura de entrada con `cpal` (Windows, macOS y Linux).
+#[cfg(any(windows, target_os = "macos", target_os = "linux"))]
 mod cpal_io {
     use std::{
         sync::mpsc::{self, Receiver, SyncSender},
@@ -358,16 +360,8 @@ mod cpal_io {
     ) -> Result<(cpal::Stream, Format), AudioError> {
         let host = cpal::default_host();
         let device = match name {
-            Some(wanted) => host
-                .input_devices()
-                .map_err(device_error)?
-                .find(|d| d.name().ok().as_deref() == Some(wanted))
-                .ok_or_else(|| {
-                    AudioError::Device(format!("no hay un dispositivo de entrada «{wanted}»"))
-                })?,
-            None => host
-                .default_input_device()
-                .ok_or_else(|| AudioError::Device("no hay dispositivo de entrada".into()))?,
+            Some(wanted) => find_input(&host, wanted)?,
+            None => default_input(&host)?,
         };
         let supported = device.default_input_config().map_err(device_error)?;
         let format = Format {
@@ -408,6 +402,40 @@ mod cpal_io {
         .map_err(device_error)?;
         stream.play().map_err(device_error)?;
         Ok((stream, format))
+    }
+
+    /// Entrada con el nombre pedido. Si no existe, el error lista las disponibles para facilitar
+    /// elegir una.
+    fn find_input(host: &cpal::Host, wanted: &str) -> Result<cpal::Device, AudioError> {
+        let devices: Vec<cpal::Device> = host.input_devices().map_err(device_error)?.collect();
+        if let Some(device) = devices
+            .iter()
+            .find(|d| d.name().ok().as_deref() == Some(wanted))
+        {
+            return Ok(device.clone());
+        }
+        let names: Vec<String> = devices.iter().filter_map(|d| d.name().ok()).collect();
+        Err(AudioError::Device(format!(
+            "no hay un dispositivo de entrada «{wanted}». Disponibles: {}",
+            names.join(", ")
+        )))
+    }
+
+    /// Entrada predeterminada. En Linux se prefiere un monitor (la salida del sistema) frente al
+    /// micrófono: es lo que se quiere compartir.
+    fn default_input(host: &cpal::Host) -> Result<cpal::Device, AudioError> {
+        #[cfg(target_os = "linux")]
+        {
+            let monitor = host.input_devices().map_err(device_error)?.find(|d| {
+                d.name()
+                    .is_ok_and(|name| name.to_lowercase().contains("monitor"))
+            });
+            if let Some(device) = monitor {
+                return Ok(device);
+            }
+        }
+        host.default_input_device()
+            .ok_or_else(|| AudioError::Device("no hay dispositivo de entrada".into()))
     }
 
     fn device_error(error: impl std::fmt::Display) -> AudioError {

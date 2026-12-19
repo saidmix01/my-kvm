@@ -20,8 +20,11 @@
 //! dispositivo ← conversión ← Opus ← búfer de jitter ← TLS/TCP
 //! ```
 
-// Fuera de Windows y macOS no hay dispositivos: el código de esos backends no se usa.
-#![cfg_attr(not(any(windows, target_os = "macos")), allow(dead_code))]
+// Fuera de Windows, macOS y Linux no hay dispositivos: el código de esos backends no se usa.
+#![cfg_attr(
+    not(any(windows, target_os = "macos", target_os = "linux")),
+    allow(dead_code)
+)]
 
 mod codec;
 mod device;
@@ -94,7 +97,11 @@ impl Config {
 /// Errores del canal de audio.
 #[derive(Debug)]
 pub enum AudioError {
-    /// El sistema no tiene implementación de audio.
+    /// El sistema no tiene implementación de audio (solo se usa fuera de Windows, macOS y Linux).
+    #[cfg_attr(
+        any(windows, target_os = "macos", target_os = "linux"),
+        allow(dead_code)
+    )]
     Unavailable,
     /// Un dispositivo de audio no se puede abrir o falló.
     Device(String),
@@ -111,7 +118,7 @@ impl fmt::Display for AudioError {
         match self {
             Self::Unavailable => write!(
                 f,
-                "audio compartido no disponible: solo hay implementación en Windows y macOS"
+                "audio compartido no disponible: solo hay implementación en Windows, macOS y Linux"
             ),
             Self::Device(msg) => write!(f, "dispositivo de audio: {msg}"),
             Self::Format(msg) => write!(f, "formato de audio: {msg}"),
