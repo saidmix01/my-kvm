@@ -12,7 +12,7 @@ use std::{
 };
 
 use crate::{
-    client,
+    audio, client,
     config::{Edge, Trust},
     emulation,
     link::{self, CoreEvent, Decision, Handle, Link},
@@ -34,6 +34,8 @@ pub enum Plan {
         name: String,
         /// Clientes ya emparejados.
         trust: Arc<TrustStore>,
+        /// Canal de audio compartido (desactivado si el papel es `Off`).
+        audio: audio::Config,
     },
     Client {
         connect: SocketAddr,
@@ -43,6 +45,8 @@ pub enum Plan {
         identity: Option<CertPaths>,
         /// Nombre con el que este cliente se presenta.
         name: String,
+        /// Canal de audio compartido (desactivado si el papel es `Off`).
+        audio: audio::Config,
     },
 }
 
@@ -157,6 +161,7 @@ fn run_plan(plan: Plan, link: Link) -> Result<(), String> {
                 clipboard_only,
                 name,
                 trust,
+                audio,
             } => {
                 let (acceptor, fingerprint) =
                     tls::server_acceptor(Some(&cert)).map_err(|e| e.to_string())?;
@@ -165,9 +170,17 @@ fn run_plan(plan: Plan, link: Link) -> Result<(), String> {
                     fingerprint,
                     trust,
                 });
-                server::run(bind, edge, Some(acceptor), clipboard_only, policy, link)
-                    .await
-                    .map_err(|e| e.to_string())
+                server::run(
+                    bind,
+                    edge,
+                    Some(acceptor),
+                    clipboard_only,
+                    policy,
+                    link,
+                    audio,
+                )
+                .await
+                .map_err(|e| e.to_string())
             }
             Plan::Client {
                 connect,
@@ -175,6 +188,7 @@ fn run_plan(plan: Plan, link: Link) -> Result<(), String> {
                 fingerprint,
                 identity,
                 name,
+                audio,
             } => {
                 let client_tls =
                     tls::client_connector(&Trust::Fingerprint(fingerprint), identity.as_ref())
@@ -187,6 +201,7 @@ fn run_plan(plan: Plan, link: Link) -> Result<(), String> {
                     name,
                     emulator.as_mut(),
                     link,
+                    audio,
                 )
                 .await
             }

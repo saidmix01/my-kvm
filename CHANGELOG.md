@@ -3,6 +3,16 @@
 Formato: [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/) · Versionado:
 [SemVer](https://semver.org/lang/es/).
 
+## [Sin publicar]
+
+### Añadido
+- Compartir audio entre equipos por un canal propio (TCP `24802`), con papel de envío o de
+  recepción elegible en cada equipo. Codificación Opus a 48 kHz estéreo, búfer de jitter con
+  ocultación de pérdidas, y latido para detectar cortes.
+  - Windows: captura de la salida predeterminada por WASAPI en loopback.
+  - macOS: captura de un dispositivo de entrada (p. ej. BlackHole), elegido con `--audio-device`.
+  - Opciones: `--audio`, `--audio-port`, `--audio-device`; ajuste «Compartir audio» en la interfaz.
+
 ## [1.0.0] - 2026-12-19
 
 Primera versión.
