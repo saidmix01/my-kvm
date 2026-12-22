@@ -21,7 +21,11 @@ mod windows;
 #[cfg(target_os = "macos")]
 mod macos;
 
-use std::{collections::HashSet, fmt};
+use std::{
+    collections::HashSet,
+    fmt,
+    time::{Duration, Instant},
+};
 
 use crate::protocol::Message;
 
@@ -134,6 +138,44 @@ impl PressedState {
 
     pub fn drain_keys(&mut self) -> Vec<u32> {
         self.keys.drain().collect()
+    }
+}
+
+/// Cuenta clics consecutivos (1 = simple, 2 = doble, 3 = triple).
+///
+/// macOS no lo deduce de los eventos sintéticos: cada evento de botón debe llevar la cuenta.
+/// Windows sí lo calcula por su cuenta, así que allí no hace falta.
+#[derive(Debug, Default)]
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+pub struct ClickTracker {
+    /// Botón, instante y posición de la última pulsación.
+    last: Option<(u8, Instant, f64, f64)>,
+    count: i64,
+}
+
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+impl ClickTracker {
+    /// Tiempo máximo entre pulsaciones (el valor por defecto de macOS).
+    const INTERVAL: Duration = Duration::from_millis(500);
+    /// Desplazamiento máximo, en puntos, entre pulsaciones.
+    const SLOP: f64 = 5.0;
+
+    /// Registra una pulsación y devuelve qué número de clic es.
+    pub fn press(&mut self, button: u8, now: Instant, x: f64, y: f64) -> i64 {
+        let repeated = self.last.is_some_and(|(b, t, lx, ly)| {
+            b == button
+                && now.saturating_duration_since(t) <= Self::INTERVAL
+                && (x - lx).abs() <= Self::SLOP
+                && (y - ly).abs() <= Self::SLOP
+        });
+        self.count = if repeated { self.count + 1 } else { 1 };
+        self.last = Some((button, now, x, y));
+        self.count
+    }
+
+    /// Cuenta de la pulsación en curso, para su liberación y sus arrastres.
+    pub fn count(&self) -> i64 {
+        self.count.max(1)
     }
 }
 
@@ -251,6 +293,21 @@ mod tests {
         assert_eq!(state.drain_keys(), vec![42]);
         assert!(state.drain_buttons().is_empty());
         assert!(state.drain_keys().is_empty());
+    }
+
+    #[test]
+    fn click_tracker_counts_quick_clicks_in_place() {
+        let mut c = ClickTracker::default();
+        let t = Instant::now();
+        let ms = Duration::from_millis;
+        assert_eq!(c.press(button::LEFT, t, 10.0, 10.0), 1);
+        assert_eq!(c.press(button::LEFT, t + ms(200), 12.0, 9.0), 2);
+        assert_eq!(c.count(), 2);
+        assert_eq!(c.press(button::LEFT, t + ms(400), 12.0, 9.0), 3);
+        // Demasiado tarde, demasiado lejos u otro botón: se vuelve a empezar.
+        assert_eq!(c.press(button::LEFT, t + ms(1000), 12.0, 9.0), 1);
+        assert_eq!(c.press(button::LEFT, t + ms(1100), 80.0, 9.0), 1);
+        assert_eq!(c.press(button::RIGHT, t + ms(1200), 80.0, 9.0), 1);
     }
 
     #[test]

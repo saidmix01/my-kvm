@@ -4,6 +4,8 @@
 //! Privacidad y seguridad → Accesibilidad). Sin él, macOS descarta los eventos
 //! en silencio; por eso `new` lo comprueba y se niega a arrancar si falta.
 
+use std::time::Instant;
+
 use core_graphics::{
     display::{CGDisplay, CGPoint},
     event::{
@@ -14,11 +16,12 @@ use core_graphics::{
 };
 use tracing::{debug, warn};
 
-use super::{button, keymap, EmulationError, InputEmulator, PressedState, Residual};
+use super::{button, keymap, ClickTracker, EmulationError, InputEmulator, PressedState, Residual};
 
 pub struct MacosEmulator {
     source: CGEventSource,
     pressed: PressedState,
+    clicks: ClickTracker,
     /// Modificadores activos, adjuntos a cada evento de teclado.
     modifiers: CGEventFlags,
     move_x: Residual,
@@ -38,6 +41,7 @@ impl MacosEmulator {
         Ok(Self {
             source,
             pressed: PressedState::default(),
+            clicks: ClickTracker::default(),
             modifiers: CGEventFlags::empty(),
             move_x: Residual::default(),
             move_y: Residual::default(),
@@ -114,6 +118,10 @@ impl InputEmulator for MacosEmulator {
                 .map_err(|_| EmulationError::Os("evento de movimiento".into()))?;
         event.set_integer_value_field(EventField::MOUSE_EVENT_DELTA_X, i64::from(ix));
         event.set_integer_value_field(EventField::MOUSE_EVENT_DELTA_Y, i64::from(iy));
+        // Un arrastre tras un doble clic selecciona por palabras: necesita la misma cuenta.
+        if !matches!(kind, CGEventType::MouseMoved) {
+            event.set_integer_value_field(EventField::MOUSE_EVENT_CLICK_STATE, self.clicks.count());
+        }
         if let Some(b) = held_other {
             event.set_integer_value_field(
                 EventField::MOUSE_EVENT_BUTTON_NUMBER,
@@ -151,6 +159,13 @@ impl InputEmulator for MacosEmulator {
         let location = self.cursor()?;
         let event = CGEvent::new_mouse_event(self.source.clone(), kind, location, cg_button)
             .map_err(|_| EmulationError::Os("evento de botón".into()))?;
+        let clicks = if pressed {
+            self.clicks
+                .press(button, Instant::now(), location.x, location.y)
+        } else {
+            self.clicks.count()
+        };
+        event.set_integer_value_field(EventField::MOUSE_EVENT_CLICK_STATE, clicks);
         if matches!(button, button::MIDDLE | button::BACK | button::FORWARD) {
             event.set_integer_value_field(
                 EventField::MOUSE_EVENT_BUTTON_NUMBER,

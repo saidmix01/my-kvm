@@ -5,6 +5,9 @@ Formato: [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/) · Versiona
 
 ## [Sin publicar]
 
+### Corregido
+- macOS: el doble y triple clic no funcionaban al controlar el equipo en remoto.
+
 ## [1.0.0] - 2026-12-19
 
 Primera versión.
