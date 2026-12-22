@@ -10,6 +10,7 @@
 // `console::attach_parent` reconecta la terminal cuando se usa desde la línea de comandos.
 #![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
 
+mod audio;
 mod autostart;
 mod capture;
 mod client;
@@ -79,6 +80,7 @@ async fn main() -> ExitCode {
             edge,
             tls,
             clipboard_only,
+            audio,
         } => {
             let acceptor = match tls {
                 config::ServerTls::Disabled => {
@@ -111,6 +113,7 @@ async fn main() -> ExitCode {
                 clipboard_only,
                 trust::TrustPolicy::AcceptAll,
                 link,
+                audio,
             )
             .await
             {
@@ -122,7 +125,12 @@ async fn main() -> ExitCode {
             }
         }
         // El cliente no termina por sí mismo: reintenta hasta que se interrumpe el proceso.
-        Settings::Client { connect, edge, tls } => {
+        Settings::Client {
+            connect,
+            edge,
+            tls,
+            audio,
+        } => {
             let tls = match tls {
                 config::ClientTls::Disabled => {
                     warn!("TLS desactivado: el tráfico viaja sin cifrar");
@@ -156,6 +164,7 @@ async fn main() -> ExitCode {
                 trust::host_name(),
                 emulator.as_mut(),
                 link,
+                audio,
             )
             .await
             {

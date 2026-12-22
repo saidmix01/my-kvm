@@ -26,9 +26,10 @@ use tokio::{
     time::{interval, sleep, timeout},
 };
 use tokio_rustls::TlsAcceptor;
-use tracing::{debug, info, warn};
+use tracing::{debug, error, info, warn};
 
 use crate::{
+    audio,
     capture::{
         self, desktop,
         machine::{Action, ServerMachine},
@@ -163,6 +164,7 @@ pub async fn run(
     clipboard_only: bool,
     policy: TrustPolicy,
     link: Link,
+    audio: audio::Config,
 ) -> io::Result<()> {
     let Link {
         status,
@@ -181,6 +183,18 @@ pub async fn run(
 
     let (clip_tx, mut clip_rx) = mpsc::unbounded_channel::<Message>();
     let clipboard = Clipboard::start(clip_tx);
+
+    // Canal de audio propio: corre con el mismo TLS y la misma política de confianza, pero en
+    // su puerto y con su propio ciclo de vida. Se detiene con la misma señal de parada.
+    let _audio = audio.enabled().then(|| {
+        let audio_bind = SocketAddr::new(bind.ip(), audio.port);
+        let (acceptor, policy, shutdown) = (acceptor.clone(), policy.clone(), shutdown.clone());
+        AbortOnDrop(tokio::spawn(async move {
+            if let Err(e) = audio::serve(audio_bind, audio, acceptor, policy, shutdown).await {
+                error!("audio: no se puede escuchar en {audio_bind}: {e}");
+            }
+        }))
+    });
 
     let listener = TcpListener::bind(bind).await?;
     info!(%bind, ?edge, tls = acceptor.is_some(), clipboard_only, "servidor escuchando");

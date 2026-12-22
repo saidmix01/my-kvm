@@ -13,6 +13,8 @@ use std::{
 use clap::{Parser, ValueEnum};
 use serde::{Deserialize, Serialize};
 
+use crate::audio;
+
 /// Puerto por defecto del servidor.
 pub const DEFAULT_PORT: u16 = 24800;
 /// Dirección de escucha por defecto del servidor.
@@ -104,6 +106,18 @@ pub struct Cli {
     /// No verificar el certificado del servidor. Solo para pruebas rápidas en LAN (solo client)
     #[arg(long)]
     pub insecure: bool,
+
+    /// Compartir audio: `send` envía lo que suena en este equipo; `receive` lo reproduce aquí
+    #[arg(long, value_enum)]
+    pub audio: Option<audio::Role>,
+
+    /// Puerto TCP del canal de audio (por defecto 24802)
+    #[arg(long)]
+    pub audio_port: Option<u16>,
+
+    /// Dispositivo de entrada a capturar para `--audio send` (macOS y Linux, p. ej. «BlackHole 2ch»)
+    #[arg(long)]
+    pub audio_device: Option<String>,
 }
 
 /// Contenido del archivo TOML. Todos los campos son opcionales.
@@ -120,6 +134,9 @@ pub struct FileConfig {
     pub key: Option<PathBuf>,
     pub fingerprint: Option<String>,
     pub insecure: Option<bool>,
+    pub audio: Option<audio::Role>,
+    pub audio_port: Option<u16>,
+    pub audio_device: Option<String>,
 }
 
 /// Seguridad del servidor.
@@ -148,11 +165,13 @@ pub enum Settings {
         tls: ServerTls,
         /// No cede el control al cliente; solo se sincroniza el portapapeles.
         clipboard_only: bool,
+        audio: audio::Config,
     },
     Client {
         connect: SocketAddr,
         edge: Edge,
         tls: ClientTls,
+        audio: audio::Config,
     },
 }
 
@@ -234,6 +253,29 @@ impl Settings {
         let fingerprint = cli.fingerprint.clone().or(file.fingerprint);
         let insecure = cli.insecure || file.insecure.unwrap_or(false);
         let clipboard_only = cli.clipboard_only || file.clipboard_only.unwrap_or(false);
+        let audio_role = cli.audio.or(file.audio).unwrap_or_default();
+        let audio_port = cli
+            .audio_port
+            .or(file.audio_port)
+            .unwrap_or(audio::DEFAULT_PORT);
+        let audio_device = cli.audio_device.clone().or(file.audio_device.clone());
+        if audio_port == 0 {
+            return Err(ConfigError::Conflict(
+                "--audio-port debe estar entre 1 y 65535",
+            ));
+        }
+        let audio_config = |control_port: Option<u16>| -> Result<audio::Config, ConfigError> {
+            if control_port == Some(audio_port) && audio_role != audio::Role::Off {
+                return Err(ConfigError::Conflict(
+                    "--audio-port no puede ser el mismo puerto que el de control",
+                ));
+            }
+            Ok(audio::Config {
+                role: audio_role,
+                port: audio_port,
+                device: audio_device.clone(),
+            })
+        };
 
         match mode {
             Mode::Server => {
@@ -259,11 +301,13 @@ impl Settings {
                     };
                     ServerTls::Enabled { cert: paths }
                 };
+                let bind = bind.unwrap_or(DEFAULT_BIND);
                 Ok(Self::Server {
-                    bind: bind.unwrap_or(DEFAULT_BIND),
+                    bind,
                     edge: edge.ok_or(ConfigError::Missing("--edge left|right|top|bottom"))?,
                     tls,
                     clipboard_only,
+                    audio: audio_config(Some(bind.port()))?,
                 })
             }
             Mode::Client => {
@@ -307,7 +351,12 @@ impl Settings {
                         }
                     }
                 };
-                Ok(Self::Client { connect, edge, tls })
+                Ok(Self::Client {
+                    audio: audio_config(None)?,
+                    connect,
+                    edge,
+                    tls,
+                })
             }
         }
     }
@@ -341,6 +390,7 @@ mod tests {
                 edge: Edge::Right,
                 tls: ServerTls::Enabled { cert: None },
                 clipboard_only: false,
+                audio: audio::Config::default(),
             }
         );
     }
@@ -461,6 +511,7 @@ mod tests {
                 connect: "10.0.0.2:24800".parse().unwrap(),
                 edge: Edge::Left,
                 tls: ClientTls::Enabled(Trust::Fingerprint([0xAB; 32])),
+                audio: audio::Config::default(),
             }
         );
     }
@@ -622,6 +673,7 @@ mod tests {
                 connect: "10.0.0.9:5000".parse().unwrap(),
                 edge: Edge::Right,
                 tls: ClientTls::Enabled(Trust::Insecure),
+                audio: audio::Config::default(),
             }
         );
     }
@@ -639,6 +691,7 @@ mod tests {
                     cert: Some(("c.pem".into(), "k.pem".into())),
                 },
                 clipboard_only: false,
+                audio: audio::Config::default(),
             }
         );
     }
@@ -668,5 +721,92 @@ mod tests {
         assert_eq!(parse_fingerprint(FP_TEXT), Some([0xAB; 32]));
         assert_eq!(parse_fingerprint("ab"), None);
         assert_eq!(parse_fingerprint(&"zz".repeat(32)), None);
+    }
+
+    #[test]
+    fn audio_is_off_by_default_and_follows_the_cli() {
+        let off = Settings::resolve(
+            &cli(&[
+                "--mode",
+                "client",
+                "--connect",
+                "10.0.0.2:24800",
+                "--edge",
+                "left",
+                "--fingerprint",
+                FP_TEXT,
+            ]),
+            FileConfig::default(),
+        )
+        .unwrap();
+        assert!(matches!(off, Settings::Client { audio, .. } if audio == audio::Config::default()));
+
+        let on = Settings::resolve(
+            &cli(&[
+                "--mode",
+                "client",
+                "--connect",
+                "10.0.0.2:24800",
+                "--edge",
+                "left",
+                "--fingerprint",
+                FP_TEXT,
+                "--audio",
+                "receive",
+            ]),
+            FileConfig::default(),
+        )
+        .unwrap();
+        assert!(matches!(
+            on,
+            Settings::Client { audio, .. }
+                if audio.role == audio::Role::Receive && audio.port == audio::DEFAULT_PORT
+        ));
+    }
+
+    #[test]
+    fn audio_settings_come_from_the_file() {
+        let f = file(
+            "mode = \"server\"\nedge = \"right\"\naudio = \"send\"\naudio_port = 30000\naudio_device = \"BlackHole 2ch\"\n",
+        );
+        let s = Settings::resolve(&cli(&[]), f).unwrap();
+        assert!(matches!(
+            s,
+            Settings::Server { audio, .. }
+                if audio == audio::Config {
+                    role: audio::Role::Send,
+                    port: 30000,
+                    device: Some("BlackHole 2ch".into()),
+                }
+        ));
+    }
+
+    #[test]
+    fn audio_port_must_differ_from_the_control_port_on_the_server() {
+        let err = Settings::resolve(
+            &cli(&[
+                "--mode",
+                "server",
+                "--edge",
+                "right",
+                "--audio",
+                "send",
+                "--audio-port",
+                "24800",
+            ]),
+            FileConfig::default(),
+        )
+        .unwrap_err();
+        assert!(err.to_string().contains("--audio-port"), "{err}");
+    }
+
+    #[test]
+    fn audio_port_zero_is_rejected() {
+        let err = Settings::resolve(
+            &cli(&["--mode", "server", "--edge", "right", "--audio-port", "0"]),
+            FileConfig::default(),
+        )
+        .unwrap_err();
+        assert!(err.to_string().contains("--audio-port"), "{err}");
     }
 }

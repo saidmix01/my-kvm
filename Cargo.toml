@@ -21,11 +21,15 @@ sha2 = "0.11.3"
 eframe = "0.38.1"
 dirs = "7.0.0"
 png = "0.17"
+opus = "0.3"
+ringbuf = "0.4"
+rubato = "0.16"
 
 [profile.release]
 lto = true
 
 [target.'cfg(windows)'.dependencies]
+wasapi = "0.16"
 windows = { version = "0.61", features = [
     "Win32_Foundation",
     "Win32_UI_Input_KeyboardAndMouse",
@@ -42,5 +46,10 @@ core-foundation = "0.10"
 core-foundation-sys = "0.8"
 
 [target.'cfg(any(windows, target_os = "macos"))'.dependencies]
+cpal = "0.15"
 tray-icon = "0.28.0"
+
+# En Linux, cpal usa ALSA (requiere libasound2-dev para compilar).
+[target.'cfg(target_os = "linux")'.dependencies]
+cpal = "0.15"
 

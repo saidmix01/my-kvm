@@ -149,6 +149,7 @@ pub fn server_acceptor(paths: Option<&CertPaths>) -> Result<(TlsAcceptor, [u8; 3
 }
 
 /// Conector TLS del cliente y huella de su propia identidad.
+#[derive(Clone)]
 pub struct ClientTls {
     pub connector: TlsConnector,
     /// Huella del certificado de este cliente: así lo reconoce el servidor.

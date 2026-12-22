@@ -66,9 +66,9 @@ again: remove my-kvm from that list and add it back.
 ### Linux (Debian / Ubuntu)
 
 ```bash
-sudo apt install build-essential pkg-config \
+sudo apt install build-essential pkg-config cmake \
     libxkbcommon-dev libwayland-dev libx11-dev libxcursor-dev \
-    libxrandr-dev libxi-dev libgl1-mesa-dev
+    libxrandr-dev libxi-dev libgl1-mesa-dev libasound2-dev
 cargo build --release
 ```
 
@@ -125,7 +125,7 @@ Located in `%APPDATA%\my-kvm\` (Windows), `~/Library/Application Support/my-kvm/
   both fingerprints: if someone is in the middle, the codes differ.
 - A request with no answer expires after 60 seconds. If a computer changes certificate, it must be
   approved again.
-- Firewall: the server needs inbound TCP `24800` and UDP `24801`. Announcements are broadcast and
+- Firewall: the server needs inbound TCP `24800` and UDP `24801` (and TCP `24802` if it shares audio). Announcements are broadcast and
   usually do not cross routers or guest networks; there use **+ Add IP manually**.
 
 ### Clipboard and files
@@ -136,6 +136,27 @@ Located in `%APPDATA%\my-kvm\` (Windows), `~/Library/Application Support/my-kvm/
   window**: the other computer saves them to `Downloads/my-kvm` and notifies you. If the name
   exists, ` (1)` is appended. Limits: 1000 files, 2 GiB, 16 folder levels.
 - **Clipboard only** keeps syncing without the cursor crossing over.
+
+### Sharing audio
+
+Audio travels over its **own channel** (TCP port `24802`), separate from mouse and keyboard, so a
+file copy or a control hiccup never interrupts the music. It uses the same TLS and the same paired
+fingerprints.
+
+- Each computer picks a role: **Send audio from this machine** or **Receive audio on this
+  machine** (Settings, or `--audio send|receive`). One sends and the other receives; each side
+  chooses its own role, so audio can flow from server to client or the other way round.
+- It captures whatever the system plays. On **Windows** nothing else is needed (WASAPI loopback). On
+  **Linux** it uses the *monitor* of the default output of PulseAudio or PipeWire. On **macOS** the
+  system cannot capture its own output without a driver: install one such as
+  [BlackHole](https://existential.audio/blackhole/), create a multi-output device that includes it,
+  and use `--audio-device "BlackHole 2ch"` on the sending computer.
+- Audio is encoded with Opus at 128 kbit/s, stereo, 48 kHz, with a 60 ms receive buffer to absorb
+  network variation, plus packet-loss concealment. Network and audio-device latency add on top.
+- The **server** is always the one listening on the audio port, whichever way the audio flows, so
+  its firewall must allow inbound TCP `24802`.
+- The audio channel only accepts paired computers; on the command line, as with control, it accepts
+  any client.
 
 ### Shortcuts
 
@@ -163,6 +184,9 @@ show the approval and does not announce the server): use the GUI to pair with a 
 | `--cert` / `--key` | Server certificate and key (generated if missing). |
 | `--insecure`, `--no-tls` | Testing and debugging only. |
 | `--clipboard-only` | Clipboard only. |
+| `--audio off\|send\|receive` | Share audio: send what this machine plays, or play what arrives. |
+| `--audio-port PORT` | TCP port of the audio channel (default 24802). |
+| `--audio-device NAME` | Input device to capture on macOS or Linux (e.g. BlackHole or a PulseAudio monitor). |
 | `--config FILE` | Base TOML (see `config.example.toml`). |
 | `--gui`, `--version` | Graphical interface; version. |
 
@@ -173,7 +197,12 @@ show the approval and does not announce the server): use the GUI to pair with a 
 - On macOS the scroll direction sign is not verified.
 - Large file transfers share a channel with mouse and keyboard and can delay them.
 - Only one client at a time.
-- Linux has no input capture or injection.
+- Linux has no mouse or keyboard capture or injection; shared audio does work.
+- Audio runs over TCP: on very lossy networks it can stutter briefly. A UDP channel with Opus would be
+  the next step for unstable networks.
+- The receiver's clock and the output device's clock are not synchronised: over long playback there
+  can be an occasional sample slip. There is no adaptive drift control.
+- Only one audio stream at a time; audio cannot flow in both directions simultaneously.
 
 ## License and credits
 
