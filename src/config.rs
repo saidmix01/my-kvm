@@ -13,8 +13,6 @@ use std::{
 use clap::{Parser, ValueEnum};
 use serde::{Deserialize, Serialize};
 
-use crate::audio;
-
 /// Puerto por defecto del servidor.
 pub const DEFAULT_PORT: u16 = 24800;
 /// Dirección de escucha por defecto del servidor.
@@ -107,17 +105,10 @@ pub struct Cli {
     #[arg(long)]
     pub insecure: bool,
 
-    /// Compartir audio: `send` envía lo que suena en este equipo; `receive` lo reproduce aquí
-    #[arg(long, value_enum)]
-    pub audio: Option<audio::Role>,
-
-    /// Puerto TCP del canal de audio (por defecto 24802)
-    #[arg(long)]
-    pub audio_port: Option<u16>,
-
-    /// Dispositivo de entrada a capturar para `--audio send` (macOS y Linux, p. ej. «BlackHole 2ch»)
-    #[arg(long)]
-    pub audio_device: Option<String>,
+    /// Huella SHA-256 de un cliente de confianza (solo server en modo CLI; se puede repetir).
+    /// Sin ninguna, el modo CLI no acepta a nadie: no hay interfaz donde aprobar equipos.
+    #[arg(long = "trust", value_name = "HUELLA")]
+    pub trust: Vec<String>,
 }
 
 /// Contenido del archivo TOML. Todos los campos son opcionales.
@@ -134,9 +125,7 @@ pub struct FileConfig {
     pub key: Option<PathBuf>,
     pub fingerprint: Option<String>,
     pub insecure: Option<bool>,
-    pub audio: Option<audio::Role>,
-    pub audio_port: Option<u16>,
-    pub audio_device: Option<String>,
+    pub trust: Option<Vec<String>>,
 }
 
 /// Seguridad del servidor.
@@ -165,13 +154,13 @@ pub enum Settings {
         tls: ServerTls,
         /// No cede el control al cliente; solo se sincroniza el portapapeles.
         clipboard_only: bool,
-        audio: audio::Config,
+        /// Huellas de los clientes que pueden entrar (solo modo CLI, donde no hay aprobación).
+        trusted: Vec<[u8; 32]>,
     },
     Client {
         connect: SocketAddr,
         edge: Edge,
         tls: ClientTls,
-        audio: audio::Config,
     },
 }
 
@@ -253,30 +242,14 @@ impl Settings {
         let fingerprint = cli.fingerprint.clone().or(file.fingerprint);
         let insecure = cli.insecure || file.insecure.unwrap_or(false);
         let clipboard_only = cli.clipboard_only || file.clipboard_only.unwrap_or(false);
-        let audio_role = cli.audio.or(file.audio).unwrap_or_default();
-        let audio_port = cli
-            .audio_port
-            .or(file.audio_port)
-            .unwrap_or(audio::DEFAULT_PORT);
-        let audio_device = cli.audio_device.clone().or(file.audio_device.clone());
-        if audio_port == 0 {
-            return Err(ConfigError::Conflict(
-                "--audio-port debe estar entre 1 y 65535",
-            ));
+        // Las huellas de confianza se suman: las de la CLI y las del archivo.
+        let mut trusted = Vec::new();
+        for text in cli.trust.iter().chain(file.trust.iter().flatten()) {
+            trusted.push(
+                parse_fingerprint(text)
+                    .ok_or_else(|| ConfigError::InvalidFingerprint(text.clone()))?,
+            );
         }
-        let audio_config = |control_port: Option<u16>| -> Result<audio::Config, ConfigError> {
-            if control_port == Some(audio_port) && audio_role != audio::Role::Off {
-                return Err(ConfigError::Conflict(
-                    "--audio-port no puede ser el mismo puerto que el de control",
-                ));
-            }
-            Ok(audio::Config {
-                role: audio_role,
-                port: audio_port,
-                device: audio_device.clone(),
-            })
-        };
-
         match mode {
             Mode::Server => {
                 if connect.is_some() {
@@ -302,12 +275,24 @@ impl Settings {
                     ServerTls::Enabled { cert: paths }
                 };
                 let bind = bind.unwrap_or(DEFAULT_BIND);
+                // Sin interfaz no hay aprobación: los clientes se identifican por certificado y deben
+                // estar en la lista de confianza. Sin TLS no hay identidad que comprobar.
+                if no_tls {
+                    return Err(ConfigError::Conflict(
+                        "el modo CLI necesita TLS para identificar a los clientes (quita --no-tls o usa la interfaz gráfica)",
+                    ));
+                }
+                if trusted.is_empty() {
+                    return Err(ConfigError::Missing(
+                        "--trust <huella> del cliente (en modo CLI sin confianza no entra nadie)",
+                    ));
+                }
                 Ok(Self::Server {
                     bind,
                     edge: edge.ok_or(ConfigError::Missing("--edge left|right|top|bottom"))?,
                     tls,
                     clipboard_only,
-                    audio: audio_config(Some(bind.port()))?,
+                    trusted,
                 })
             }
             Mode::Client => {
@@ -352,7 +337,6 @@ impl Settings {
                     }
                 };
                 Ok(Self::Client {
-                    audio: audio_config(None)?,
                     connect,
                     edge,
                     tls,
@@ -379,7 +363,7 @@ mod tests {
     #[test]
     fn server_uses_default_bind_and_tls_when_not_given() {
         let s = Settings::resolve(
-            &cli(&["--mode", "server", "--edge", "right"]),
+            &cli(&["--mode", "server", "--edge", "right", "--trust", FP_TEXT]),
             FileConfig::default(),
         )
         .unwrap();
@@ -390,9 +374,39 @@ mod tests {
                 edge: Edge::Right,
                 tls: ServerTls::Enabled { cert: None },
                 clipboard_only: false,
-                audio: audio::Config::default(),
+                trusted: vec![[0xAB; 32]],
             }
         );
+    }
+
+    #[test]
+    fn cli_server_without_trust_accepts_nobody_so_it_is_an_error() {
+        let err = Settings::resolve(
+            &cli(&["--mode", "server", "--edge", "right"]),
+            FileConfig::default(),
+        )
+        .unwrap_err();
+        assert!(matches!(err, ConfigError::Missing(m) if m.contains("--trust")));
+    }
+
+    #[test]
+    fn cli_server_refuses_plain_text() {
+        let err = Settings::resolve(
+            &cli(&["--mode", "server", "--edge", "right", "--no-tls", "--trust", FP_TEXT]),
+            FileConfig::default(),
+        )
+        .unwrap_err();
+        assert!(matches!(err, ConfigError::Conflict(_)));
+    }
+
+    #[test]
+    fn invalid_trust_fingerprint_is_rejected() {
+        let err = Settings::resolve(
+            &cli(&["--mode", "server", "--edge", "right", "--trust", "xyz"]),
+            FileConfig::default(),
+        )
+        .unwrap_err();
+        assert!(matches!(err, ConfigError::InvalidFingerprint(_)));
     }
 
     #[test]
@@ -511,7 +525,6 @@ mod tests {
                 connect: "10.0.0.2:24800".parse().unwrap(),
                 edge: Edge::Left,
                 tls: ClientTls::Enabled(Trust::Fingerprint([0xAB; 32])),
-                audio: audio::Config::default(),
             }
         );
     }
@@ -557,19 +570,8 @@ mod tests {
 
     #[test]
     fn no_tls_disables_tls_on_both_sides() {
-        let s = Settings::resolve(
-            &cli(&["--mode", "server", "--edge", "right", "--no-tls"]),
-            FileConfig::default(),
-        )
-        .unwrap();
-        assert!(matches!(
-            s,
-            Settings::Server {
-                tls: ServerTls::Disabled,
-                ..
-            }
-        ));
-
+        // En el servidor de línea de comandos, --no-tls se rechaza (ver cli_server_refuses_plain_text).
+        // El cliente sí puede usarlo en pruebas.
         let s = Settings::resolve(
             &cli(&[
                 "--mode",
@@ -634,7 +636,15 @@ mod tests {
     #[test]
     fn clipboard_only_is_server_only() {
         let s = Settings::resolve(
-            &cli(&["--mode", "server", "--edge", "right", "--clipboard-only"]),
+            &cli(&[
+                "--mode",
+                "server",
+                "--edge",
+                "right",
+                "--clipboard-only",
+                "--trust",
+                FP_TEXT,
+            ]),
             FileConfig::default(),
         )
         .unwrap();
@@ -673,14 +683,15 @@ mod tests {
                 connect: "10.0.0.9:5000".parse().unwrap(),
                 edge: Edge::Right,
                 tls: ClientTls::Enabled(Trust::Insecure),
-                audio: audio::Config::default(),
             }
         );
     }
 
     #[test]
     fn file_values_are_used_when_cli_is_silent() {
-        let f = file("mode = \"server\"\nbind = \"0.0.0.0:5555\"\nedge = \"top\"\ncert = \"c.pem\"\nkey = \"k.pem\"\n");
+        let f = file(&format!(
+            "mode = \"server\"\nbind = \"0.0.0.0:5555\"\nedge = \"top\"\ncert = \"c.pem\"\nkey = \"k.pem\"\ntrust = [\"{FP_TEXT}\"]\n"
+        ));
         let s = Settings::resolve(&cli(&[]), f).unwrap();
         assert_eq!(
             s,
@@ -691,7 +702,7 @@ mod tests {
                     cert: Some(("c.pem".into(), "k.pem".into())),
                 },
                 clipboard_only: false,
-                audio: audio::Config::default(),
+                trusted: vec![[0xAB; 32]],
             }
         );
     }
@@ -721,92 +732,5 @@ mod tests {
         assert_eq!(parse_fingerprint(FP_TEXT), Some([0xAB; 32]));
         assert_eq!(parse_fingerprint("ab"), None);
         assert_eq!(parse_fingerprint(&"zz".repeat(32)), None);
-    }
-
-    #[test]
-    fn audio_is_off_by_default_and_follows_the_cli() {
-        let off = Settings::resolve(
-            &cli(&[
-                "--mode",
-                "client",
-                "--connect",
-                "10.0.0.2:24800",
-                "--edge",
-                "left",
-                "--fingerprint",
-                FP_TEXT,
-            ]),
-            FileConfig::default(),
-        )
-        .unwrap();
-        assert!(matches!(off, Settings::Client { audio, .. } if audio == audio::Config::default()));
-
-        let on = Settings::resolve(
-            &cli(&[
-                "--mode",
-                "client",
-                "--connect",
-                "10.0.0.2:24800",
-                "--edge",
-                "left",
-                "--fingerprint",
-                FP_TEXT,
-                "--audio",
-                "receive",
-            ]),
-            FileConfig::default(),
-        )
-        .unwrap();
-        assert!(matches!(
-            on,
-            Settings::Client { audio, .. }
-                if audio.role == audio::Role::Receive && audio.port == audio::DEFAULT_PORT
-        ));
-    }
-
-    #[test]
-    fn audio_settings_come_from_the_file() {
-        let f = file(
-            "mode = \"server\"\nedge = \"right\"\naudio = \"send\"\naudio_port = 30000\naudio_device = \"BlackHole 2ch\"\n",
-        );
-        let s = Settings::resolve(&cli(&[]), f).unwrap();
-        assert!(matches!(
-            s,
-            Settings::Server { audio, .. }
-                if audio == audio::Config {
-                    role: audio::Role::Send,
-                    port: 30000,
-                    device: Some("BlackHole 2ch".into()),
-                }
-        ));
-    }
-
-    #[test]
-    fn audio_port_must_differ_from_the_control_port_on_the_server() {
-        let err = Settings::resolve(
-            &cli(&[
-                "--mode",
-                "server",
-                "--edge",
-                "right",
-                "--audio",
-                "send",
-                "--audio-port",
-                "24800",
-            ]),
-            FileConfig::default(),
-        )
-        .unwrap_err();
-        assert!(err.to_string().contains("--audio-port"), "{err}");
-    }
-
-    #[test]
-    fn audio_port_zero_is_rejected() {
-        let err = Settings::resolve(
-            &cli(&["--mode", "server", "--edge", "right", "--audio-port", "0"]),
-            FileConfig::default(),
-        )
-        .unwrap_err();
-        assert!(err.to_string().contains("--audio-port"), "{err}");
     }
 }

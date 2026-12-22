@@ -9,7 +9,7 @@ use std::{
 
 use serde::{Deserialize, Serialize};
 
-use crate::{audio, config::Edge, i18n::Setting, paths, tr};
+use crate::{config::Edge, i18n::Setting, paths, tr};
 
 /// Papel elegido en la interfaz.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
@@ -45,8 +45,6 @@ pub struct GuiConfig {
     pub launch_at_login: bool,
     /// Idioma de la interfaz: automático (el del sistema), español o inglés.
     pub language: Setting,
-    /// Compartir audio con el otro equipo: enviar lo que suena aquí, recibirlo o nada.
-    pub audio: audio::Role,
 }
 
 impl Default for GuiConfig {
@@ -63,7 +61,6 @@ impl Default for GuiConfig {
             start_minimized: false,
             launch_at_login: false,
             language: Setting::Auto,
-            audio: audio::Role::Off,
         }
     }
 }
@@ -131,7 +128,6 @@ mod tests {
             start_minimized: true,
             launch_at_login: true,
             language: Setting::En,
-            audio: audio::Role::Receive,
         };
         save(&path, &config).unwrap();
         let (loaded, error) = load(&path);

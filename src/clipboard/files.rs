@@ -6,6 +6,9 @@
 
 use std::path::PathBuf;
 
+/// Copiar y pegar archivos entre equipos solo está activo en Windows y macOS.
+pub const SUPPORTED: bool = cfg!(any(windows, target_os = "macos"));
+
 /// Rutas de los archivos copiados, o `None` si el portapapeles no contiene archivos.
 pub fn read() -> Option<Vec<PathBuf>> {
     imp::read()
@@ -158,6 +161,10 @@ mod imp {
             let Some(url) = object.downcast_ref::<NSURL>() else {
                 continue;
             };
+            // Las URL web copiadas desde el navegador también llegan como NSURL: solo interesan las de archivo.
+            if !url.isFileURL() {
+                continue;
+            }
             if let Some(path) = url.path() {
                 paths.push(PathBuf::from(path.to_string()));
             }

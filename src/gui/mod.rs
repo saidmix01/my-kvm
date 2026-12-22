@@ -27,7 +27,7 @@ use eframe::egui::{
 };
 
 use crate::{
-    audio, autostart,
+    autostart,
     config::{parse_fingerprint, Edge},
     discovery::{self, Scanner},
     i18n::{self, pick},
@@ -400,14 +400,6 @@ impl App {
         }
     }
 
-    /// Configuración del canal de audio según los ajustes. El puerto es el por defecto.
-    fn audio_config(&self) -> audio::Config {
-        audio::Config {
-            role: self.config.audio,
-            ..audio::Config::default()
-        }
-    }
-
     fn plan(&self) -> Result<Plan, String> {
         match self.config.role {
             Role::Server => {
@@ -429,7 +421,6 @@ impl App {
                     clipboard_only: self.config.clipboard_only,
                     name: self.host.clone(),
                     trust: Arc::clone(&self.trusted_clients),
-                    audio: self.audio_config(),
                 })
             }
             Role::Client => {
@@ -444,7 +435,6 @@ impl App {
                     fingerprint,
                     identity: paths::client_cert_paths(),
                     name: self.host.clone(),
-                    audio: self.audio_config(),
                 })
             }
         }
@@ -976,26 +966,6 @@ impl App {
                         "Aplica al servidor, la próxima vez que se inicie",
                         "Applies to the server the next time it starts",
                     ));
-                    ui.add_space(4.0);
-                    ui.horizontal(|ui| {
-                        ui.label(pick("Compartir audio", "Share audio"));
-                        egui::ComboBox::from_id_salt("audio_role")
-                            .selected_text(audio_label(self.config.audio))
-                            .show_ui(ui, |ui| {
-                                for role in [audio::Role::Off, audio::Role::Send, audio::Role::Receive] {
-                                    ui.selectable_value(
-                                        &mut self.config.audio,
-                                        role,
-                                        audio_label(role),
-                                    );
-                                }
-                            })
-                            .response
-                            .on_hover_text(pick(
-                                "Un equipo envía y el otro recibe. Aplica al iniciar el servidor o el cliente",
-                                "One machine sends and the other receives. Applies when the server or client starts",
-                            ));
-                    });
                 });
                 ui.add_space(4.0);
                 ui.checkbox(
@@ -1865,21 +1835,6 @@ fn paint_diagram(
         Edge::Bottom => egui::vec2(0.0, GAP / 2.0),
     };
     painter.line_segment([p + nudge, q + nudge], Stroke::new(4.0, accent));
-}
-
-/// Nombre visible de un papel de audio.
-fn audio_label(role: audio::Role) -> &'static str {
-    match role {
-        audio::Role::Off => pick("Desactivado", "Off"),
-        audio::Role::Send => pick(
-            "Enviar audio desde este equipo",
-            "Send audio from this machine",
-        ),
-        audio::Role::Receive => pick(
-            "Recibir audio en este equipo",
-            "Receive audio on this machine",
-        ),
-    }
 }
 
 #[cfg(test)]

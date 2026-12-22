@@ -1,28 +1,34 @@
-//! Sincronización del portapapeles entre los dos equipos: texto e imágenes.
+//! Sincronización del portapapeles entre los dos equipos: texto, imágenes y archivos.
 //!
 //! `arboard` es bloqueante, así que todo el acceso al portapapeles vive en un
 //! hilo dedicado. Ese hilo:
-//! - cada `POLL_INTERVAL` lee el contenido local (texto o imagen) y, solo si cambió,
-//!   lo envía por un canal `mpsc` hacia la red;
+//! - cada `POLL_INTERVAL` lee el contenido local y, solo si cambió, lo envía por un canal
+//!   `mpsc` hacia la red;
 //! - atiende las escrituras que llegan de la red (`Clipboard::write`).
 //!
-//! Los archivos **no** se sincronizan con el portapapeles (otros programas, como los de
-//! escritorio remoto, dejan archivos temporales ahí y provocaban envíos sin fin). Se envían a
-//! propósito con `Clipboard::send_files` (arrastrándolos a la ventana) y el receptor los guarda
-//! en `Descargas/my-kvm`.
+//! Los archivos copiados (Ctrl+C / Cmd+C) se sincronizan solo en Windows y macOS. El envío
+//! se hace en un hilo aparte y el receptor los guarda en `Descargas/my-kvm` y los deja en su
+//! portapapeles para pegarlos. Un hash de la lista evita reenviar lo que acaba de llegar de la
+//! red y los archivos que ya están dentro de la carpeta de recepción.
+//!
+//! `Clipboard::send_files` (arrastrar archivos a la ventana) sigue disponible en todos los sistemas.
 //!
 //! Los errores (p. ej. otra aplicación bloquea el portapapeles, o un archivo
 //! demasiado grande) se registran y se reintenta en el siguiente ciclo. Nunca
 //! detienen el programa.
 
+mod files;
 mod image;
 mod sync;
 mod transfer;
 
 use std::{
     borrow::Cow,
-    path::PathBuf,
-    sync::mpsc::{self, RecvTimeoutError},
+    path::{Path, PathBuf},
+    sync::{
+        mpsc::{self, RecvTimeoutError},
+        Mutex,
+    },
     thread,
     time::Duration,
 };
@@ -38,6 +44,8 @@ use transfer::{Receiver, TransferError};
 const POLL_INTERVAL: Duration = Duration::from_millis(300);
 /// Textos mayores se ignoran: no caben cómodamente en un mensaje de red.
 const MAX_TEXT_BYTES: usize = 1024 * 1024;
+/// Un envío de archivos a la vez: el contador de la red en `transfer` es global.
+static SEND_LOCK: Mutex<()> = Mutex::new(());
 
 enum Command {
     /// Mensaje de la red (texto, imagen o archivos) que debe aplicarse en el portapapeles local.
@@ -65,17 +73,7 @@ impl Clipboard {
     /// Envía archivos al otro equipo (p. ej. los soltados en la ventana). Lee los archivos en un
     /// hilo aparte, así que no bloquea. Los errores y los límites se registran en el log.
     pub fn send_files(&self, paths: Vec<PathBuf>) {
-        let outgoing = self.outgoing.clone();
-        let spawned =
-            thread::Builder::new().name("file-send".into()).spawn(
-                move || match transfer::send_files(&paths, |msg| outgoing.send(msg).is_ok()) {
-                    Ok(()) => info!(count = paths.len(), "archivos enviados"),
-                    Err(e) => warn!("archivos no enviados: {e}"),
-                },
-            );
-        if let Err(e) = spawned {
-            warn!("no se pudo crear el hilo de envío de archivos: {e}");
-        }
+        spawn_send(paths, self.outgoing.clone());
     }
 
     /// Aplica un mensaje de portapapeles recibido de la red. No bloquea. Otros mensajes se ignoran.
@@ -94,6 +92,36 @@ fn received_dir() -> PathBuf {
     dirs::download_dir()
         .unwrap_or_else(std::env::temp_dir)
         .join("my-kvm")
+}
+
+/// Envía archivos en un hilo aparte: puede tardar y no debe frenar el portapapeles.
+fn spawn_send(paths: Vec<PathBuf>, outgoing: UnboundedSender<Message>) {
+    let count = paths.len();
+    let spawned = thread::Builder::new()
+        .name("file-send".into())
+        .spawn(move || {
+            let _guard = SEND_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+            match transfer::send_files(&paths, |msg| outgoing.send(msg).is_ok()) {
+                Ok(()) => info!(count, "archivos enviados"),
+                Err(e) => warn!("archivos no enviados: {e}"),
+            }
+        });
+    if let Err(e) = spawned {
+        warn!("no se pudo crear el hilo de envío de archivos: {e}");
+    }
+}
+
+/// Archivos copiados en el portapapeles local. Solo en Windows y macOS.
+fn read_files() -> Option<Vec<PathBuf>> {
+    if !files::SUPPORTED {
+        return None;
+    }
+    files::read().filter(|paths| !paths.is_empty())
+}
+
+/// Archivos que están dentro de la carpeta de recepción: son copias de lo recibido, no se reenvían.
+fn in_received_dir(paths: &[PathBuf], received: &Path) -> bool {
+    paths.iter().any(|p| p.starts_with(received))
 }
 
 /// Contenido leído del portapapeles local.
@@ -324,6 +352,13 @@ fn apply_remote(
                     );
                     return;
                 }
+                if files::SUPPORTED {
+                    // Primero se marca, luego se escribe: así la lectura siguiente no reenvía la lista.
+                    state.mark_remote(Content::Files(&paths[..]));
+                    if let Err(e) = files::write(&paths) {
+                        warn!("archivos recibidos, pero no se pudieron copiar al portapapeles: {e}");
+                    }
+                }
                 info!(
                     count = paths.len(),
                     first = %paths.first().map_or_else(String::new, |p| p.display().to_string()),
@@ -354,13 +389,23 @@ fn apply_remote(
 fn worker(rx: mpsc::Receiver<Command>, outgoing: UnboundedSender<Message>, received: PathBuf) {
     let mut backend = Backend::default();
     let mut state = SyncState::default();
-    let mut receiver = Receiver::new(received);
+    let mut receiver = Receiver::new(received.clone());
     let mut seeded = false;
 
     loop {
         match rx.recv_timeout(POLL_INTERVAL) {
             Ok(Command::Write(msg)) => apply_remote(&mut backend, &mut state, &mut receiver, msg),
             Err(RecvTimeoutError::Timeout) => {
+                // Los archivos van antes que el texto: al copiar archivos, el portapapeles puede traer
+                // también texto y no se debe enviar la ruta como texto.
+                if let Some(paths) = read_files() {
+                    let changed = state.observe_local(Content::Files(&paths[..]));
+                    if seeded && changed && !in_received_dir(&paths, &received) {
+                        spawn_send(paths, outgoing.clone());
+                    }
+                    seeded = true;
+                    continue;
+                }
                 let Some(local) = backend.read() else {
                     continue;
                 };

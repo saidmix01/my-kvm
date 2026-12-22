@@ -30,6 +30,9 @@ pub const DISCOVERY_PORT: u16 = 24801;
 const ANNOUNCE_INTERVAL: Duration = Duration::from_secs(1);
 /// Un servidor que no se oye durante este tiempo desaparece de la lista.
 const PEER_TTL: Duration = Duration::from_secs(5);
+/// Máximo de servidores recordados a la vez. Un anuncio falso puede venir de cualquier dirección:
+/// sin este límite, el mapa crecería sin control.
+const MAX_PEERS: usize = 64;
 const MAGIC: [u8; 4] = *b"MYKV";
 const VERSION: u8 = 1;
 /// Tamaño máximo aceptado de un paquete; los anuncios reales caben de sobra.
@@ -191,13 +194,25 @@ impl Drop for Scanner {
     }
 }
 
+/// Guarda un anuncio. Antes purga los vencidos y, si aun así no cabe, descarta el más antiguo.
+fn remember(map: &mut PeerMap, peer: Peer) {
+    let now = Instant::now();
+    map.retain(|_, (_, seen)| now.duration_since(*seen) <= PEER_TTL);
+    if !map.contains_key(&peer.addr) && map.len() >= MAX_PEERS {
+        if let Some(oldest) = map.iter().min_by_key(|(_, (_, seen))| *seen).map(|(addr, _)| *addr) {
+            map.remove(&oldest);
+        }
+    }
+    map.insert(peer.addr, (peer, now));
+}
+
 fn listen(socket: &StdUdpSocket, peers: &Mutex<PeerMap>, stop: &AtomicBool) {
     let mut buf = [0u8; MAX_PACKET + 1];
     while !stop.load(Ordering::Relaxed) {
         match socket.recv_from(&mut buf) {
             Ok((len, from)) => {
                 if let Some(peer) = decode(&buf[..len], from.ip()) {
-                    lock(peers).insert(peer.addr, (peer, Instant::now()));
+                    remember(&mut lock(peers), peer);
                 }
             }
             Err(e)
@@ -284,6 +299,20 @@ mod tests {
         assert_eq!(heard.len(), 1);
         assert_eq!(heard[0].name, "Laptop");
         assert_eq!(heard[0].fingerprint, [3; 32]);
+    }
+
+    #[test]
+    fn remembered_peers_are_bounded() {
+        let mut map = PeerMap::new();
+        for port in 1..=(MAX_PEERS as u16 + 10) {
+            let peer = Peer {
+                name: "x".into(),
+                addr: SocketAddr::new(LOCAL, port),
+                fingerprint: [0; 32],
+            };
+            remember(&mut map, peer);
+        }
+        assert_eq!(map.len(), MAX_PEERS);
     }
 
     #[test]

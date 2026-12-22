@@ -69,7 +69,7 @@ y vuelve a añadir my-kvm en esa lista.
 ```bash
 sudo apt install build-essential pkg-config cmake \
     libxkbcommon-dev libwayland-dev libx11-dev libxcursor-dev \
-    libxrandr-dev libxi-dev libgl1-mesa-dev libasound2-dev
+    libxrandr-dev libxi-dev libgl1-mesa-dev
 cargo build --release
 ```
 
@@ -126,7 +126,7 @@ Están en `%APPDATA%\my-kvm\` (Windows), `~/Library/Application Support/my-kvm/`
   huellas: si alguien se interpone, no coinciden.
 - Una solicitud sin respuesta caduca a los 60 segundos. Si un equipo cambia de certificado, vuelve
   a pedir aprobación.
-- Cortafuegos: el servidor necesita TCP `24800` y UDP `24801` de entrada (y TCP `24802` si comparte audio). Los anuncios son de
+- Cortafuegos: el servidor necesita TCP `24800` y UDP `24801` de entrada. Los anuncios son de
   difusión y normalmente no cruzan routers ni redes de invitados; ahí usa **+ Añadir IP manual**.
 
 ### Portapapeles y archivos
@@ -137,30 +137,6 @@ Están en `%APPDATA%\my-kvm\` (Windows), `~/Library/Application Support/my-kvm/`
   el otro equipo los guarda en `Descargas/my-kvm` y avisa. Si el nombre existe, añade ` (1)`.
   Límites: 1000 archivos, 2 GiB, 16 niveles de carpetas.
 - **Solo portapapeles**: mantiene la sincronización sin que el cursor cruce.
-
-### Compartir audio
-
-El audio se comparte por un **canal propio** (puerto TCP `24802`), separado del de ratón y teclado,
-para que una copia de archivos o un corte de control nunca corten la música. Usa el mismo TLS y las
-mismas huellas emparejadas.
-
-- Cada equipo elige su papel: **Enviar audio desde este equipo** o **Recibir audio en este
-  equipo** (Ajustes, o `--audio send|receive`). Un equipo envía y el otro recibe; el sentido lo
-  decide cada uno, así que puede ser del servidor al cliente o al revés.
-- Se captura lo que suena en el sistema. En **Windows** no hace falta nada más (captura por WASAPI
-  en loopback). En **Linux** se usa el *monitor* de la salida predeterminada de PulseAudio o
-  PipeWire. En **macOS** macOS no permite capturar la salida sin un driver: instala uno como
-  [BlackHole](https://existential.audio/blackhole/), crea una salida múltiple que lo incluya y usa
-  `--audio-device "BlackHole 2ch"` en el equipo que envía.
-- Si en Linux no se encuentra el monitor, o el nombre indicado con `--audio-device` no existe, el
-  error lista los dispositivos de entrada disponibles para elegir uno.
-- El audio viaja en Opus a 128 kbit/s, estéreo a 48 kHz, con un búfer de 60 ms en recepción para
-  absorber la variación de la red y ocultación de pérdidas. A esto se suma la latencia de la red y
-  la del dispositivo de audio.
-- El **servidor** es quien escucha en el puerto de audio, sea cual sea el sentido del audio: su
-  cortafuegos debe permitir TCP `24802` de entrada.
-- El canal de audio solo acepta equipos ya emparejados; con `--audio` en la línea de comandos, como
-  el resto, acepta cualquiera.
 
 ### Atajos
 
@@ -189,9 +165,6 @@ interfaz.
 | `--cert` / `--key` | Certificado y clave del servidor (se generan si faltan). |
 | `--insecure`, `--no-tls` | Solo pruebas y depuración. |
 | `--clipboard-only` | Solo portapapeles. |
-| `--audio off\|send\|receive` | Compartir audio: enviar lo que suena aquí, o reproducir lo que llega. |
-| `--audio-port PUERTO` | Puerto TCP del canal de audio (por defecto 24802). |
-| `--audio-device NOMBRE` | Dispositivo de entrada a capturar en macOS o Linux (p. ej. BlackHole o un monitor de PulseAudio). |
 | `--config ARCHIVO` | TOML base (ver `config.example.toml`). |
 | `--gui`, `--version` | Interfaz gráfica; versión. |
 
@@ -202,12 +175,7 @@ interfaz.
 - En macOS el signo del desplazamiento (scroll) no está verificado.
 - Los envíos de archivos grandes comparten canal con el ratón y el teclado y pueden retrasarlos.
 - Solo hay un cliente a la vez.
-- Linux no tiene captura ni inyección de ratón y teclado; el audio compartido sí funciona.
-- El audio usa TCP: en redes con mucha pérdida puede haber cortes breves. Un canal UDP con
-  Opus sería el siguiente paso para redes inestables.
-- El reloj del receptor y el del dispositivo de salida no están sincronizados: con horas de
-  reproducción puede haber algún salto de muestra. No hay control adaptativo de deriva.
-- Solo hay un flujo de audio a la vez; no se puede enviar en los dos sentidos simultáneamente.
+- Linux no tiene captura ni inyección de ratón y teclado.
 
 ## Licencia y créditos
 

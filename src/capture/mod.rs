@@ -85,6 +85,7 @@ pub struct Shared {
     #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
     pub runloop: AtomicUsize,
     /// Id del hilo de hooks (Windows), para enviarle `WM_QUIT` al soltar la captura.
+    #[cfg_attr(not(windows), allow(dead_code))]
     pub thread_id: AtomicU32,
 }
 
@@ -93,6 +94,7 @@ impl Shared {
         self.grabbed.load(Ordering::SeqCst)
     }
 
+    #[cfg_attr(not(windows), allow(dead_code))]
     pub fn anchor(&self) -> Point {
         *self.anchor.lock().unwrap_or_else(|e| e.into_inner())
     }

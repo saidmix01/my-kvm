@@ -94,13 +94,25 @@ fn generate() -> Result<Generated, TlsError> {
     })
 }
 
-/// Escribe la clave privada con permisos restrictivos en Unix.
+/// Escribe la clave privada con permisos restrictivos en Unix. El archivo nace con modo 0600, así
+/// que nunca es legible por otros usuarios, ni siquiera por un instante.
 fn write_private_key(path: &Path, pem: &str) -> io::Result<()> {
-    std::fs::write(path, pem)?;
+    use std::io::Write;
+    let mut options = std::fs::OpenOptions::new();
+    options.write(true).create(true).truncate(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.mode(0o600);
+    }
+    let mut file = options.open(path)?;
+    file.write_all(pem.as_bytes())?;
+    file.flush()?;
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;
-        std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o600))?;
+        // Por si el archivo ya existía con permisos más abiertos (`mode` solo aplica al crearlo).
+        file.set_permissions(std::fs::Permissions::from_mode(0o600))?;
     }
     Ok(())
 }

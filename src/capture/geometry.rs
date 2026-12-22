@@ -23,6 +23,7 @@ pub struct Rect {
 }
 
 impl Rect {
+    #[cfg_attr(target_os = "macos", allow(dead_code))]
     pub fn from_size(width: f64, height: f64) -> Self {
         Self {
             left: 0.0,

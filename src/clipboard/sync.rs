@@ -6,6 +6,7 @@
 use std::{
     collections::hash_map::DefaultHasher,
     hash::{Hash, Hasher},
+    path::PathBuf,
 };
 
 /// Contenido del portapapeles tal como lo ve la sincronización.
@@ -17,6 +18,8 @@ pub enum Content<'a> {
         height: u32,
         rgba: &'a [u8],
     },
+    /// Lista de archivos copiados (solo Windows y macOS).
+    Files(&'a [PathBuf]),
 }
 
 fn hash_of(content: Content) -> u64 {
@@ -36,6 +39,10 @@ fn hash_of(content: Content) -> u64 {
             width.hash(&mut hasher);
             height.hash(&mut hasher);
             rgba.hash(&mut hasher);
+        }
+        Content::Files(paths) => {
+            2u8.hash(&mut hasher);
+            paths.hash(&mut hasher);
         }
     }
     hasher.finish()
@@ -136,6 +143,15 @@ mod tests {
         s.observe_local(Content::Text("texto"));
         s.mark_remote(image(&PIXELS));
         assert!(!s.observe_local(image(&PIXELS)));
+    }
+
+    #[test]
+    fn remote_files_are_not_echoed_back() {
+        let mut s = SyncState::default();
+        s.observe_local(Content::Text("texto"));
+        let paths = [PathBuf::from("/tmp/a.txt")];
+        s.mark_remote(Content::Files(&paths));
+        assert!(!s.observe_local(Content::Files(&paths)));
     }
 
     #[test]

@@ -1,8 +1,8 @@
 //! Bloqueo de la sesión del equipo local.
 //!
 //! - Windows: `LockWorkStation`.
-//! - macOS: apaga la pantalla (`pmset displaysleepnow`); bloquea si en Ajustes está activado
-//!   pedir la contraseña al reactivar.
+//! - macOS: `CGSession -suspend` bloquea la sesión de inmediato, con independencia de la opción
+//!   «pedir contraseña al reactivar». (`pmset displaysleepnow` solo apagaba la pantalla.)
 //! - Otros sistemas: no soportado.
 
 /// Bloquea la sesión de este equipo.
@@ -24,15 +24,19 @@ mod imp {
 mod imp {
     use std::process::Command;
 
+    /// Herramienta del sistema que muestra la pantalla de bloqueo.
+    const CGSESSION: &str =
+        "/System/Library/CoreServices/Menu Extras/User.menu/Contents/Resources/CGSession";
+
     pub fn lock_screen() -> Result<(), String> {
-        let status = Command::new("pmset")
-            .arg("displaysleepnow")
+        let status = Command::new(CGSESSION)
+            .arg("-suspend")
             .status()
-            .map_err(|e| e.to_string())?;
+            .map_err(|e| format!("no se pudo ejecutar CGSession: {e}"))?;
         if status.success() {
             Ok(())
         } else {
-            Err(format!("pmset terminó con {status}"))
+            Err(format!("CGSession terminó con {status}"))
         }
     }
 }

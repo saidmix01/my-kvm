@@ -10,7 +10,6 @@
 // `console::attach_parent` reconecta la terminal cuando se usa desde la línea de comandos.
 #![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
 
-mod audio;
 mod autostart;
 mod capture;
 mod client;
@@ -80,12 +79,13 @@ async fn main() -> ExitCode {
             edge,
             tls,
             clipboard_only,
-            audio,
+            trusted,
         } => {
-            let acceptor = match tls {
+            // Con TLS siempre (la configuración lo exige en modo CLI): la huella identifica al cliente.
+            let (acceptor, server_fp) = match tls {
                 config::ServerTls::Disabled => {
-                    warn!("TLS desactivado: el tráfico viaja sin cifrar");
-                    None
+                    error!("el modo CLI necesita TLS para identificar a los clientes");
+                    return ExitCode::FAILURE;
                 }
                 config::ServerTls::Enabled { cert } => match tls::server_acceptor(cert.as_ref()) {
                     Ok((acceptor, fp)) => {
@@ -93,7 +93,7 @@ async fn main() -> ExitCode {
                             fingerprint = %tls::format_fingerprint(&fp),
                             "huella SHA-256 del certificado: usa esta en el cliente con --fingerprint"
                         );
-                        Some(acceptor)
+                        (Some(acceptor), fp)
                     }
                     Err(e) => {
                         error!("no se puede preparar TLS: {e}");
@@ -101,21 +101,24 @@ async fn main() -> ExitCode {
                     }
                 },
             };
-            // La línea de comandos no tiene interfaz donde aprobar equipos: acepta a todos.
-            // Quien necesite emparejamiento con aprobación debe usar la GUI.
-            warn!("modo CLI: se acepta a cualquier cliente que se conecte");
+            // Sin interfaz no hay aprobación: solo entran los clientes de --trust. Los demás se
+            // rechazan (la solicitud de aprobación nadie la responde y caduca).
+            let trust = trust::TrustStore::load(None);
+            for fp in &trusted {
+                if let Err(e) = trust.add("cliente de --trust", fp) {
+                    error!("no se pudo registrar un cliente de confianza: {e}");
+                    return ExitCode::FAILURE;
+                }
+            }
+            info!(clientes = trusted.len(), "modo CLI: solo entran los clientes de --trust");
+            let policy = trust::TrustPolicy::Approve(trust::Pairing {
+                name: "my-kvm (CLI)".into(),
+                fingerprint: server_fp,
+                trust,
+            });
             // El `Handle` se mantiene vivo durante toda la ejecución para que los canales sigan abiertos.
             let (link, _handle) = link::pair();
-            match server::run(
-                bind,
-                edge,
-                acceptor,
-                clipboard_only,
-                trust::TrustPolicy::AcceptAll,
-                link,
-                audio,
-            )
-            .await
+            match server::run(bind, edge, acceptor, clipboard_only, policy, link).await
             {
                 Ok(()) => ExitCode::SUCCESS,
                 Err(e) => {
@@ -125,12 +128,7 @@ async fn main() -> ExitCode {
             }
         }
         // El cliente no termina por sí mismo: reintenta hasta que se interrumpe el proceso.
-        Settings::Client {
-            connect,
-            edge,
-            tls,
-            audio,
-        } => {
+        Settings::Client { connect, edge, tls } => {
             let tls = match tls {
                 config::ClientTls::Disabled => {
                     warn!("TLS desactivado: el tráfico viaja sin cifrar");
@@ -141,7 +139,14 @@ async fn main() -> ExitCode {
                         warn!("--insecure: el certificado del servidor NO se verifica");
                     }
                     match tls::client_connector(&trust, paths::client_cert_paths().as_ref()) {
-                        Ok(client_tls) => Some(client_tls),
+                        Ok(client_tls) => {
+                            // Para el modo CLI del servidor: esta es la huella que hay que pasar con --trust.
+                            info!(
+                                fingerprint = %tls::format_fingerprint(&client_tls.fingerprint),
+                                "huella SHA-256 de este cliente: úsala en el servidor con --trust"
+                            );
+                            Some(client_tls)
+                        }
                         Err(e) => {
                             error!("no se puede preparar TLS: {e}");
                             return ExitCode::FAILURE;
@@ -157,16 +162,7 @@ async fn main() -> ExitCode {
                 }
             };
             let (link, _handle) = link::pair();
-            match client::run(
-                connect,
-                edge,
-                tls,
-                trust::host_name(),
-                emulator.as_mut(),
-                link,
-                audio,
-            )
-            .await
+            match client::run(connect, edge, tls, trust::host_name(), emulator.as_mut(), link).await
             {
                 Ok(()) => ExitCode::SUCCESS,
                 Err(e) => {

@@ -19,7 +19,6 @@ use tokio::{
 use tracing::{debug, info, warn};
 
 use crate::{
-    audio,
     capture::{
         desktop,
         machine::{ClientAction, ClientMachine},
@@ -120,7 +119,6 @@ pub async fn run(
     name: String,
     emulator: &mut dyn InputEmulator,
     link: Link,
-    audio: audio::Config,
 ) -> Result<(), String> {
     let Link {
         status,
@@ -132,19 +130,6 @@ pub async fn run(
     let (clip_tx, mut clip_rx) = mpsc::unbounded_channel::<Message>();
     let clipboard = Clipboard::start(clip_tx);
     let own_fp = tls.as_ref().map_or([0; 32], |t| t.fingerprint);
-
-    // Canal de audio propio, en el mismo host que el control pero en su puerto. Se reconecta
-    // por su cuenta y termina con la misma señal de parada.
-    let _audio = audio.enabled().then(|| {
-        let audio_server = SocketAddr::new(connect.ip(), audio.port);
-        let (tls, shutdown) = (tls.clone(), shutdown.clone());
-        AbortOnDrop(tokio::spawn(audio::connect(
-            audio_server,
-            audio,
-            tls,
-            shutdown,
-        )))
-    });
 
     let mut result = Ok(());
     loop {

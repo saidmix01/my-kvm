@@ -139,6 +139,7 @@ const KEYS: &[KeyEntry] = &[
 /// Teclas multimedia. Solo Windows: macOS las trata como eventos del sistema, no como teclas.
 /// Se inyectan por tecla virtual porque Windows no siempre las acepta por scancode.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[cfg_attr(not(windows), allow(dead_code))]
 pub struct MediaKey {
     /// Keycode de Linux (evdev).
     pub evdev: u32,
@@ -148,6 +149,7 @@ pub struct MediaKey {
     pub vk: u16,
 }
 
+#[cfg_attr(not(windows), allow(dead_code))]
 const MEDIA: &[MediaKey] = &[
     MediaKey {
         evdev: 113,
@@ -187,6 +189,7 @@ const MEDIA: &[MediaKey] = &[
 ];
 
 /// Scancode y tecla virtual de una tecla multimedia, si `evdev` lo es.
+#[cfg_attr(not(windows), allow(dead_code))]
 pub fn windows_media(evdev: u32) -> Option<MediaKey> {
     MEDIA.iter().find(|m| m.evdev == evdev).copied()
 }
@@ -196,6 +199,7 @@ fn find(evdev: u32) -> Option<&'static KeyEntry> {
 }
 
 /// Scancode de Windows y si es extendido (`E0`), o `None` si la tecla no está en la tabla.
+#[cfg_attr(not(windows), allow(dead_code))]
 pub fn windows_scancode(evdev: u32) -> Option<(u16, bool)> {
     find(evdev).map(|e| (e.win, e.win_extended))
 }
@@ -207,6 +211,7 @@ pub fn mac_keycode(evdev: u32) -> Option<u16> {
 }
 
 /// Inverso de `windows_scancode`: keycode evdev a partir de un scancode de Windows.
+#[cfg_attr(not(windows), allow(dead_code))]
 pub fn evdev_from_windows(scan: u16, extended: bool) -> Option<u32> {
     KEYS.iter()
         .find(|e| e.win == scan && e.win_extended == extended)

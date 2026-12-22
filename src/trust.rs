@@ -182,8 +182,6 @@ pub fn host_name() -> String {
 /// Qué hace el servidor con un cliente que se conecta.
 #[derive(Clone)]
 pub enum TrustPolicy {
-    /// Acepta a cualquiera. Es el modo de la línea de comandos y de las pruebas.
-    AcceptAll,
     /// Solo entran los clientes recordados; a los demás se les pide aprobación.
     Approve(Pairing),
 }
@@ -213,7 +211,6 @@ pub enum Verdict {
 /// Decide qué hacer con un cliente según la política y su huella (si presentó certificado).
 pub fn judge(policy: &TrustPolicy, client: Option<[u8; 32]>) -> Verdict {
     match policy {
-        TrustPolicy::AcceptAll => Verdict::Accept,
         TrustPolicy::Approve(pairing) => match client {
             None => Verdict::Reject,
             Some(fp) if pairing.trust.contains(&fp) => Verdict::Accept,
@@ -331,11 +328,6 @@ mod tests {
         assert_eq!(judge(&policy, Some(known)), Verdict::Accept);
         assert!(matches!(judge(&policy, Some([9; 32])), Verdict::Ask { .. }));
         assert_eq!(judge(&policy, None), Verdict::Reject);
-    }
-
-    #[test]
-    fn accept_all_lets_everyone_in() {
-        assert_eq!(judge(&TrustPolicy::AcceptAll, None), Verdict::Accept);
     }
 
     #[test]
